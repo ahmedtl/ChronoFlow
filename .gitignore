@@ -1,0 +1,4 @@
+# Local environment files (never commit real secrets — see .env.example)
+.env
+.env.*
+!.env.example

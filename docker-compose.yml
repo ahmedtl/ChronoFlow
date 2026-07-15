@@ -1,0 +1,74 @@
+# Full ChronoFlow stack: PostgreSQL + Spring Boot backend + Next.js frontend.
+# Start with:  docker compose up --build
+# Values come from a local .env file (copy .env.example to .env); the defaults
+# below are safe example values so the stack also runs without one.
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-chronoflow}
+      POSTGRES_USER: ${POSTGRES_USER:-chronoflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-chronoflow}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-chronoflow} -d ${POSTGRES_DB:-chronoflow}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  backend:
+    build:
+      context: ./backend
+    environment:
+      # The backend reaches the database over the Docker network by service name.
+      DB_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-chronoflow}
+      DB_USERNAME: ${POSTGRES_USER:-chronoflow}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-chronoflow}
+      JWT_SECRET: ${JWT_SECRET:-change-me-to-a-long-random-secret-at-least-32-bytes}
+      JWT_EXPIRATION_MS: ${JWT_EXPIRATION_MS:-86400000}
+      # Origin allowed for CORS and the WebSocket handshake (the browser's URL).
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/8080'"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 45s
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # Baked into the browser bundle at build time (REST register + WebSocket).
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8080}
+    environment:
+      # Used by the Next.js server (proxy routes / server components) at runtime
+      # to reach the backend container over the Docker network.
+      INTERNAL_API_URL: ${INTERNAL_API_URL:-http://backend:8080}
+      NODE_ENV: production
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://localhost:3000').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  db-data:
